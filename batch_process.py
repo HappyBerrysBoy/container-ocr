@@ -20,12 +20,29 @@ def process_folder(folder_path: str, output_file: str = "results.txt"):
     """
     # OCR 시스템 초기화
     ocr = ContainerOCR()
-    
+
     # 디바이스에 따라 배치 크기 설정
-    # GPU: 배치 처리로 성능 향상
+    # GPU: 대용량 배치 처리로 성능 대폭 향상 (A100 40GB 최적화)
     # CPU: 순차 처리로 안정성 확보
-    batch_size = 4 if ocr.device == "cuda" else 1
-    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 처리 모드: {ocr.device.upper()} (배치 크기: {batch_size})\n")
+    if ocr.device == "cuda":
+        # GPU 메모리에 따라 배치 크기 동적 조정
+        import torch
+        total_memory_gb = torch.cuda.get_device_properties(0).total_memory / 1024**3
+        if total_memory_gb >= 40:
+            batch_size = 32  # A100 40GB 이상: 대용량 배치
+        elif total_memory_gb >= 24:
+            batch_size = 16  # RTX 3090/4090: 중간 배치
+        else:
+            batch_size = 8   # 기타 GPU: 작은 배치
+    else:
+        batch_size = 1
+
+    print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 처리 모드: {ocr.device.upper()} (배치 크기: {batch_size})")
+    if ocr.device == "cuda":
+        import torch
+        print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 💡 병렬 배치 처리로 GPU 성능 최대 활용 중!\n")
+    else:
+        print()
     
     # 이미지 파일 찾기
     folder = Path(folder_path)

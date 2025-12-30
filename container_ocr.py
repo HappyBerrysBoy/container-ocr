@@ -281,13 +281,15 @@ class ContainerOCR:
         if torch.cuda.is_available():
             self.device = "cuda"
             gpu_name = torch.cuda.get_device_name(0)
+            total_memory = torch.cuda.get_device_properties(0).total_memory / 1024**3  # GB
             print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✓ CUDA 감지됨: {gpu_name}")
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✓ GPU 메모리: {total_memory:.1f}GB")
             torch_dtype = torch.bfloat16  # GPU에서는 bfloat16 사용 (더 빠름)
         else:
             self.device = "cpu"
             print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ⚠ CUDA를 사용할 수 없습니다. CPU 모드로 실행합니다.")
             torch_dtype = torch.float32
-        
+
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 사용 디바이스: {self.device}, dtype: {torch_dtype}")
         
         # 모델과 프로세서 로드
@@ -297,10 +299,17 @@ class ContainerOCR:
             device_map=self.device
         )
         self.processor = AutoProcessor.from_pretrained(model_name)
-        
+
         # Inference mode로 설정 (속도 향상)
         self.model.eval()
-        
+
+        # GPU 메모리 사용량 출력
+        if self.device == "cuda":
+            torch.cuda.synchronize()
+            allocated = torch.cuda.memory_allocated(0) / 1024**3  # GB
+            reserved = torch.cuda.memory_reserved(0) / 1024**3  # GB
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] ✓ 모델 로드 완료 - GPU 메모리 사용: {allocated:.2f}GB (예약: {reserved:.2f}GB)")
+
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] Qwen3-VL 초기화 완료!")
     
     def extract_container_number(self, image_path: Union[str, Path]) -> Dict[str, any]:
@@ -366,8 +375,11 @@ class ContainerOCR:
         # 추론 - 짧은 출력으로 속도 향상
         with torch.no_grad():
             generated_ids = self.model.generate(
-                **inputs, 
-                max_new_tokens=50  # 컨테이너 번호는 짧으므로 축소
+                **inputs,
+                max_new_tokens=50,  # 컨테이너 번호는 짧으므로 축소
+                do_sample=False,    # Greedy decoding으로 속도 향상
+                num_beams=1,        # Beam search 비활성화로 속도 향상
+                use_cache=True      # KV cache 사용으로 속도 향상
             )
         
         # 입력 제거하고 디코딩
@@ -472,12 +484,30 @@ class ContainerOCR:
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 배치 추론 시작: {len(image_paths)}개 이미지")
         for idx, path in enumerate(image_path_strs, 1):
             print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}]   [{idx}] {Path(path).name}")
-        
+
+        # GPU 메모리 사용량 (추론 전)
+        if self.device == "cuda":
+            torch.cuda.synchronize()
+            allocated_before = torch.cuda.memory_allocated(0) / 1024**3
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 메모리 (추론 전): {allocated_before:.2f}GB")
+
         with torch.no_grad():
             generated_ids = self.model.generate(
-                **inputs, 
-                max_new_tokens=50
+                **inputs,
+                max_new_tokens=50,
+                do_sample=False,  # Greedy decoding으로 속도 향상
+                num_beams=1,      # Beam search 비활성화로 속도 향상
+                use_cache=True    # KV cache 사용으로 속도 향상
             )
+
+        # GPU 메모리 사용량 (추론 후)
+        if self.device == "cuda":
+            torch.cuda.synchronize()
+            allocated_after = torch.cuda.memory_allocated(0) / 1024**3
+            reserved_after = torch.cuda.memory_reserved(0) / 1024**3
+            peak_memory = torch.cuda.max_memory_allocated(0) / 1024**3
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 메모리 (추론 후): {allocated_after:.2f}GB (예약: {reserved_after:.2f}GB, 피크: {peak_memory:.2f}GB)")
+
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 배치 추론 완료")
         
         # 각 이미지별로 결과 디코딩
