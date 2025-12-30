@@ -297,7 +297,10 @@ class ContainerOCR:
             device_map=self.device
         )
         self.processor = AutoProcessor.from_pretrained(model_name)
-        
+
+        # 배치 추론을 위한 패딩 설정 (decoder-only 모델은 left-padding 필요)
+        self.processor.tokenizer.padding_side = 'left'
+
         # Inference mode로 설정 (속도 향상)
         self.model.eval()
         
@@ -366,8 +369,12 @@ class ContainerOCR:
         # 추론 - 짧은 출력으로 속도 향상
         with torch.no_grad():
             generated_ids = self.model.generate(
-                **inputs, 
-                max_new_tokens=50  # 컨테이너 번호는 짧으므로 축소
+                **inputs,
+                max_new_tokens=50,  # 컨테이너 번호는 짧으므로 축소
+                do_sample=False,  # 결정적 생성 (온도/샘플링 비활성화)
+                num_beams=1,  # 빔 서치 비활성화 (속도 향상)
+                pad_token_id=self.processor.tokenizer.pad_token_id,
+                eos_token_id=self.processor.tokenizer.eos_token_id,
             )
         
         # 입력 제거하고 디코딩
@@ -472,12 +479,26 @@ class ContainerOCR:
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 배치 추론 시작: {len(image_paths)}개 이미지")
         for idx, path in enumerate(image_path_strs, 1):
             print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}]   [{idx}] {Path(path).name}")
-        
+
+        # GPU 메모리 상태 로깅
+        if self.device == "cuda":
+            allocated = torch.cuda.memory_allocated() / 1024**3
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 메모리 (추론 전): {allocated:.2f}GB")
+
         with torch.no_grad():
             generated_ids = self.model.generate(
-                **inputs, 
-                max_new_tokens=50
+                **inputs,
+                max_new_tokens=50,
+                do_sample=False,  # 결정적 생성 (온도/샘플링 비활성화)
+                num_beams=1,  # 빔 서치 비활성화 (속도 향상)
+                pad_token_id=self.processor.tokenizer.pad_token_id,
+                eos_token_id=self.processor.tokenizer.eos_token_id,
             )
+
+        if self.device == "cuda":
+            allocated = torch.cuda.memory_allocated() / 1024**3
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 메모리 (추론 후): {allocated:.2f}GB")
+
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 배치 추론 완료")
         
         # 각 이미지별로 결과 디코딩
