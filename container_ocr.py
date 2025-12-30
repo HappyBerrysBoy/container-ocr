@@ -293,7 +293,7 @@ class ContainerOCR:
         # 모델과 프로세서 로드
         self.model = Qwen3VLForConditionalGeneration.from_pretrained(
             model_name,
-            torch_dtype=torch_dtype,
+            dtype=torch_dtype,
             device_map=self.device
         )
         self.processor = AutoProcessor.from_pretrained(model_name)
@@ -366,8 +366,12 @@ class ContainerOCR:
         # 추론 - 짧은 출력으로 속도 향상
         with torch.no_grad():
             generated_ids = self.model.generate(
-                **inputs, 
-                max_new_tokens=50  # 컨테이너 번호는 짧으므로 축소
+                **inputs,
+                max_new_tokens=50,  # 컨테이너 번호는 짧으므로 축소
+                do_sample=False,    # Deterministic generation
+                num_beams=1,        # Greedy decoding (faster)
+                pad_token_id=self.processor.tokenizer.pad_token_id,
+                eos_token_id=self.processor.tokenizer.eos_token_id,
             )
         
         # 입력 제거하고 디코딩
@@ -472,12 +476,31 @@ class ContainerOCR:
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 배치 추론 시작: {len(image_paths)}개 이미지")
         for idx, path in enumerate(image_path_strs, 1):
             print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}]   [{idx}] {Path(path).name}")
-        
+
+        # GPU 메모리 모니터링
+        if self.device == "cuda":
+            mem_allocated = torch.cuda.memory_allocated(0) / 1024**3
+            mem_reserved = torch.cuda.memory_reserved(0) / 1024**3
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 메모리 (추론 전): {mem_allocated:.2f}GB allocated, {mem_reserved:.2f}GB reserved")
+
         with torch.no_grad():
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] generate() 호출 중...")
             generated_ids = self.model.generate(
-                **inputs, 
-                max_new_tokens=50
+                **inputs,
+                max_new_tokens=50,
+                do_sample=False,  # Deterministic generation
+                num_beams=1,      # Greedy decoding (faster)
+                pad_token_id=self.processor.tokenizer.pad_token_id,
+                eos_token_id=self.processor.tokenizer.eos_token_id,
             )
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] generate() 완료")
+
+        # GPU 메모리 모니터링
+        if self.device == "cuda":
+            mem_allocated = torch.cuda.memory_allocated(0) / 1024**3
+            mem_reserved = torch.cuda.memory_reserved(0) / 1024**3
+            print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 메모리 (추론 후): {mem_allocated:.2f}GB allocated, {mem_reserved:.2f}GB reserved")
+
         print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] [DEBUG] GPU 배치 추론 완료")
         
         # 각 이미지별로 결과 디코딩

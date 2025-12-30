@@ -22,9 +22,9 @@ def process_folder(folder_path: str, output_file: str = "results.txt"):
     ocr = ContainerOCR()
     
     # 디바이스에 따라 배치 크기 설정
-    # GPU: 배치 처리로 성능 향상
+    # GPU: 배치 처리로 성능 향상 (안정성을 위해 2로 시작)
     # CPU: 순차 처리로 안정성 확보
-    batch_size = 4 if ocr.device == "cuda" else 1
+    batch_size = 2 if ocr.device == "cuda" else 1
     print(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] 처리 모드: {ocr.device.upper()} (배치 크기: {batch_size})\n")
     
     # 이미지 파일 찾기
